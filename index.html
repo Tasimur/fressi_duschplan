@@ -3,64 +3,112 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>🚿 Dusch-Slot Buchung</title>
+  <title>🚿 Dusch-Slot Buchung (10 Min)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen p-4 font-sans">
 
   <div class="max-w-md mx-auto">
-    <header class="text-center my-6">
-      <h1 class="text-3xl font-bold tracking-tight">🚿 Dusch-Planer</h1>
-      <p class="text-slate-400 text-sm mt-1">Morgens & Abends · Nicht vor 06:00 Uhr</p>
+    <header class="text-center my-4">
+      <h1 class="text-2xl font-bold tracking-tight">🚿 Dusch-Planer</h1>
+      <p class="text-slate-400 text-xs mt-1">10-Minuten-Slots · Ganztägig ab 06:00 Uhr</p>
+      <div id="status" class="text-center text-xs text-slate-400 mt-2">Lade Slots...</div>
     </header>
 
-    <!-- Status-Anzeige -->
-    <div id="status" class="text-center text-xs text-slate-400 mb-6">Lade Slots...</div>
+    <!-- Tageszeit-Tabs -->
+    <div class="grid grid-cols-3 gap-1.5 bg-slate-800/80 p-1.5 rounded-xl border border-slate-700/70 mb-4">
+      <button id="tab-morning" onclick="setPeriod('morning')"
+        class="py-2 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center">
+        <span>🌅 Morgens</span>
+        <span id="count-morning" class="text-[10px] opacity-75 font-normal">06:00–12:00</span>
+      </button>
+      <button id="tab-afternoon" onclick="setPeriod('afternoon')"
+        class="py-2 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center">
+        <span>☀️ Mittags</span>
+        <span id="count-afternoon" class="text-[10px] opacity-75 font-normal">12:00–18:00</span>
+      </button>
+      <button id="tab-evening" onclick="setPeriod('evening')"
+        class="py-2 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center">
+        <span>🌙 Abends</span>
+        <span id="count-evening" class="text-[10px] opacity-75 font-normal">18:00–23:00</span>
+      </button>
+    </div>
 
-    <!-- Morgens -->
-    <section class="mb-8">
-      <h2 class="text-sm font-semibold uppercase tracking-wider text-amber-400 mb-3">🌅 Morgens (ab 06:00)</h2>
-      <div id="morning-slots" class="space-y-3"></div>
-    </section>
+    <!-- Filter-Leiste -->
+    <div class="flex items-center justify-between mb-3 px-1">
+      <span id="period-label" class="text-xs font-medium text-slate-400">Zeitraum</span>
+      <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+        <input id="only-free" type="checkbox" onchange="renderSlots()"
+          class="rounded bg-slate-800 border-slate-600 text-emerald-500 focus:ring-0" />
+        Nur freie zeigen
+      </label>
+    </div>
 
-    <!-- Abends -->
-    <section class="mb-8">
-      <h2 class="text-sm font-semibold uppercase tracking-wider text-indigo-400 mb-3">🌙 Abends</h2>
-      <div id="evening-slots" class="space-y-3"></div>
-    </section>
+    <!-- Kompaktes 2-Spalten Slot-Grid -->
+    <div id="slots-grid" class="grid grid-cols-2 gap-2.5"></div>
 
-    <!-- Neuen Slot hinzufügen -->
-    <div class="mt-8 pt-6 border-t border-slate-800">
-      <p class="text-xs text-slate-400 mb-2">Fehlt eine Uhrzeit? (Frühestens ab 06:00)</p>
+    <!-- Neuen 10-Minuten-Slot hinzufügen -->
+    <div class="mt-8 pt-5 border-t border-slate-800">
+      <p class="text-xs text-slate-400 mb-2">Zusätzlichen 10-Min-Slot anlegen (ab 06:00):</p>
       <div class="flex gap-2">
-        <input id="new-time" type="text" placeholder="z.B. 08:30 - 08:45 oder 21:30 - 21:45"
-          class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500" />
+        <input id="new-time" type="time" min="06:00"
+          class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-sky-500" />
         <button onclick="addSlot()"
           class="bg-sky-600 hover:bg-sky-500 px-4 py-2 rounded-lg text-sm font-medium transition">
-          + Slot
+          + 10 Min
         </button>
       </div>
     </div>
   </div>
 
   <script>
-    // 1. HIER DEINE SUPABASE DATEN EINTRAGEN:
     const SUPABASE_URL = 'https://dzfnrketdjdhmctmuclq.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_tmLt339lANIrD8ILm1G32w_10B9nk0S';
     const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-    const morningContainer = document.getElementById('morning-slots');
-    const eveningContainer = document.getElementById('evening-slots');
+    let allSlots = [];
+    let currentPeriod = getInitialPeriod();
+
+    const gridEl = document.getElementById('slots-grid');
     const statusEl = document.getElementById('status');
 
-    // Start-Stunde aus String extrahieren (z.B. "06:15 - 06:30" -> 6)
+    // Automatisch passenden Tab je nach aktueller Uhrzeit wählen
+    function getInitialPeriod() {
+      const hour = new Date().getHours();
+      if (hour >= 12 && hour < 18) return 'afternoon';
+      if (hour >= 18) return 'evening';
+      return 'morning';
+    }
+
     function getStartHour(timeSlot) {
       const match = timeSlot.trim().match(/^(\d{1,2}):\d{2}/);
       return match ? parseInt(match[1], 10) : null;
     }
 
-    // Slots aus Datenbank laden
+    function getPeriodForHour(hour) {
+      if (hour < 12) return 'morning';
+      if (hour < 18) return 'afternoon';
+      return 'evening';
+    }
+
+    function setPeriod(period) {
+      currentPeriod = period;
+      updateTabStyles();
+      renderSlots();
+    }
+
+    function updateTabStyles() {
+      ['morning', 'afternoon', 'evening'].forEach(p => {
+        const btn = document.getElementById(`tab-${p}`);
+        if (p === currentPeriod) {
+          btn.className = 'py-2 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center bg-sky-600 text-white shadow';
+        } else {
+          btn.className = 'py-2 px-2 rounded-lg text-xs font-semibold transition flex flex-col items-center text-slate-400 hover:text-slate-200';
+        }
+      });
+    }
+
     async function loadSlots() {
       const { data, error } = await db
         .from('slots')
@@ -71,63 +119,88 @@
         statusEl.textContent = 'Fehler beim Laden: ' + error.message;
         return;
       }
+
+      // Alles vor 06:00 herausfiltern
+      allSlots = data.filter(s => {
+        const h = getStartHour(s.time_slot);
+        return h === null || h >= 6;
+      });
+
       statusEl.textContent = 'Live-Sync aktiv 🟢';
-      renderSlots(data);
+      updateCounts();
+      updateTabStyles();
+      renderSlots();
     }
 
-    // UI getrennt nach Morgens & Abends rendern
-    function renderSlots(slots) {
-      morningContainer.innerHTML = '';
-      eveningContainer.innerHTML = '';
+    // Freie Plätze pro Tageszeit in den Tabs anzeigen
+    function updateCounts() {
+      const counts = { morning: [0, 0], afternoon: [0, 0], evening: [0, 0] };
+      allSlots.forEach(slot => {
+        const h = getStartHour(slot.time_slot);
+        if (h === null) return;
+        const p = getPeriodForHour(h);
+        counts[p][1]++;
+        if (!slot.booked_by) counts[p][0]++;
+      });
 
-      slots.forEach(slot => {
-        const startHour = getStartHour(slot.time_slot);
-        // Alles vor 06:00 Uhr ausblenden
-        if (startHour !== null && startHour < 6) return;
+      document.getElementById('count-morning').textContent = `${counts.morning[0]}/${counts.morning[1]} frei`;
+      document.getElementById('count-afternoon').textContent = `${counts.afternoon[0]}/${counts.afternoon[1]} frei`;
+      document.getElementById('count-evening').textContent = `${counts.evening[0]}/${counts.evening[1]} frei`;
+    }
 
+    function renderSlots() {
+      const onlyFree = document.getElementById('only-free').checked;
+      gridEl.innerHTML = '';
+
+      const filtered = allSlots.filter(slot => {
+        const h = getStartHour(slot.time_slot);
+        if (h !== null && getPeriodForHour(h) !== currentPeriod) return false;
+        if (onlyFree && slot.booked_by) return false;
+        return true;
+      });
+
+      const labels = {
+        morning: '06:00 – 12:00 Uhr',
+        afternoon: '12:00 – 18:00 Uhr',
+        evening: '18:00 – 23:00 Uhr'
+      };
+      document.getElementById('period-label').textContent = `${labels[currentPeriod]} (${filtered.length} Slots)`;
+
+      if (filtered.length === 0) {
+        gridEl.innerHTML = `<div class="col-span-2 text-center text-sm text-slate-500 py-8">Keine freien Slots in diesem Zeitraum 🚿</div>`;
+        return;
+      }
+
+      filtered.forEach(slot => {
         const isBooked = Boolean(slot.booked_by);
-        const card = document.createElement('div');
-        card.className = `p-4 rounded-xl border flex items-center justify-between transition ${
-          isBooked
-            ? 'bg-slate-800/60 border-rose-500/40'
-            : 'bg-slate-800 border-emerald-500/40 hover:border-emerald-400'
-        }`;
+        const card = document.createElement('button');
+        card.type = 'button';
 
-        card.innerHTML = `
-          <div>
-            <div class="font-semibold text-lg">${slot.time_slot}</div>
-            <div class="text-sm ${isBooked ? 'text-rose-400 font-medium' : 'text-emerald-400'}">
-              ${isBooked ? '🚿 Reserviert: ' + escapeHtml(slot.booked_by) : '✅ Frei'}
-            </div>
-          </div>
-          <div>
-            ${
-              isBooked
-                ? `<button onclick="cancelSlot(${slot.id}, '${escapeHtml(slot.booked_by)}')"
-                     class="text-xs bg-slate-700 hover:bg-rose-600 px-3 py-2 rounded-lg transition">
-                     Freigeben
-                   </button>`
-                : `<button onclick="bookSlot(${slot.id}, '${slot.time_slot}')"
-                     class="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm font-semibold transition">
-                     Buchen
-                   </button>`
-            }
-          </div>
-        `;
-
-        // Bis 14:00 Uhr -> Morgens, ab 14:00 Uhr -> Abends
-        if (startHour !== null && startHour >= 14) {
-          eveningContainer.appendChild(card);
+        if (isBooked) {
+          card.onclick = () => cancelSlot(slot.id, slot.booked_by, slot.time_slot);
+          card.className = 'p-3 rounded-xl border text-left transition bg-slate-800/50 border-rose-500/30 hover:border-rose-400/60 flex flex-col justify-between';
+          card.innerHTML = `
+            <div class="font-semibold text-sm text-slate-300">${slot.time_slot}</div>
+            <div class="text-xs text-rose-400 font-medium truncate mt-1">🚿 ${escapeHtml(slot.booked_by)}</div>
+            <div class="text-[10px] text-slate-500 mt-1.5">Antippen zum Freigeben</div>
+          `;
         } else {
-          morningContainer.appendChild(card);
+          card.onclick = () => bookSlot(slot.id, slot.time_slot);
+          card.className = 'p-3 rounded-xl border text-left transition bg-slate-800 border-emerald-500/40 hover:border-emerald-400 hover:bg-slate-800/90 flex flex-col justify-between';
+          card.innerHTML = `
+            <div class="font-semibold text-sm text-white">${slot.time_slot}</div>
+            <div class="text-xs text-emerald-400 font-medium mt-1">✅ Frei</div>
+            <div class="text-[10px] text-slate-400 mt-1.5">Antippen zum Buchen</div>
+          `;
         }
+
+        gridEl.appendChild(card);
       });
     }
 
-    // Slot buchen
     async function bookSlot(id, time) {
       const savedName = localStorage.getItem('shower_username') || '';
-      const name = prompt(`Wer duscht um ${time}?`, savedName);
+      const name = prompt(`10-Min-Slot (${time}) buchen für:`, savedName);
       if (!name || !name.trim()) return;
 
       localStorage.setItem('shower_username', name.trim());
@@ -135,35 +208,43 @@
       loadSlots();
     }
 
-    // Slot freigeben
-    async function cancelSlot(id, bookedBy) {
-      if (confirm(`Reservierung von "${bookedBy}" wirklich löschen?`)) {
+    async function cancelSlot(id, bookedBy, time) {
+      if (confirm(`Slot ${time} von "${bookedBy}" wieder freigeben?`)) {
         await db.from('slots').update({ booked_by: null }).eq('id', id);
         loadSlots();
       }
     }
 
-    // Neuen Slot anlegen (mit Prüfung auf >= 06:00 Uhr)
+    // Neuen 10-Minuten-Slot über Zeit-Picker anlegen
     async function addSlot() {
       const input = document.getElementById('new-time');
-      let val = input.value.trim();
+      const val = input.value; // Format "HH:MM"
       if (!val) return;
 
-      // Einstellige Stunden wie "6:30" automatisch zu "06:30" formatieren (für saubere Sortierung)
-      val = val.replace(/^(\d):/, '0$1:');
+      const [hStr, mStr] = val.split(':');
+      const h = parseInt(hStr, 10);
+      const m = parseInt(mStr, 10);
 
-      const startHour = getStartHour(val);
-      if (startHour === null) {
-        alert('Bitte gib eine gültige Uhrzeit ein (z.B. 08:30 - 08:45).');
-        return;
-      }
-      if (startHour < 6) {
+      if (h < 6) {
         alert('Vor 06:00 Uhr bleibt die Dusche zu! 😴');
         return;
       }
 
-      await db.from('slots').insert([{ time_slot: val, booked_by: null }]);
+      // Endzeit (+10 Minuten) berechnen
+      const endTotal = h * 60 + m + 10;
+      const endH = String(Math.floor(endTotal / 60) % 24).padStart(2, '0');
+      const endM = String(endTotal % 60).padStart(2, '0');
+      const formattedSlot = `${val} - ${endH}:${endM}`;
+
+      // Prüfen ob Slot schon existiert
+      if (allSlots.some(s => s.time_slot === formattedSlot)) {
+        alert(`Der Slot ${formattedSlot} existiert bereits.`);
+        return;
+      }
+
+      await db.from('slots').insert([{ time_slot: formattedSlot, booked_by: null }]);
       input.value = '';
+      currentPeriod = getPeriodForHour(h);
       loadSlots();
     }
 
@@ -171,7 +252,6 @@
       return str.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     }
 
-    // Echtzeit-Updates abonnieren
     db.channel('slots-channel')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'slots' }, () => loadSlots())
       .subscribe();
