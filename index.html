@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🚿 Dusch-Slot Buchung</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-4 font-sans">
+
+  <div class="max-w-md mx-auto">
+    <header class="text-center my-6">
+      <h1 class="text-3xl font-bold tracking-tight">🚿 Dusch-Planer</h1>
+      <p class="text-slate-400 text-sm mt-1">Morgens & Abends · Nicht vor 06:00 Uhr</p>
+    </header>
+
+    <!-- Status-Anzeige -->
+    <div id="status" class="text-center text-xs text-slate-400 mb-6">Lade Slots...</div>
+
+    <!-- Morgens -->
+    <section class="mb-8">
+      <h2 class="text-sm font-semibold uppercase tracking-wider text-amber-400 mb-3">🌅 Morgens (ab 06:00)</h2>
+      <div id="morning-slots" class="space-y-3"></div>
+    </section>
+
+    <!-- Abends -->
+    <section class="mb-8">
+      <h2 class="text-sm font-semibold uppercase tracking-wider text-indigo-400 mb-3">🌙 Abends</h2>
+      <div id="evening-slots" class="space-y-3"></div>
+    </section>
+
+    <!-- Neuen Slot hinzufügen -->
+    <div class="mt-8 pt-6 border-t border-slate-800">
+      <p class="text-xs text-slate-400 mb-2">Fehlt eine Uhrzeit? (Frühestens ab 06:00)</p>
+      <div class="flex gap-2">
+        <input id="new-time" type="text" placeholder="z.B. 08:30 - 08:45 oder 21:30 - 21:45"
+          class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500" />
+        <button onclick="addSlot()"
+          class="bg-sky-600 hover:bg-sky-500 px-4 py-2 rounded-lg text-sm font-medium transition">
+          + Slot
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 1. HIER DEINE SUPABASE DATEN EINTRAGEN:
+    const SUPABASE_URL = 'https://dzfnrketdjdhmctmuclq.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_tmLt339lANIrD8ILm1G32w_10B9nk0S';
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const morningContainer = document.getElementById('morning-slots');
+    const eveningContainer = document.getElementById('evening-slots');
+    const statusEl = document.getElementById('status');
+
+    // Start-Stunde aus String extrahieren (z.B. "06:15 - 06:30" -> 6)
+    function getStartHour(timeSlot) {
+      const match = timeSlot.trim().match(/^(\d{1,2}):\d{2}/);
+      return match ? parseInt(match[1], 10) : null;
+    }
+
+    // Slots aus Datenbank laden
+    async function loadSlots() {
+      const { data, error } = await db
+        .from('slots')
+        .select('*')
+        .order('time_slot', { ascending: true });
+
+      if (error) {
+        statusEl.textContent = 'Fehler beim Laden: ' + error.message;
+        return;
+      }
+      statusEl.textContent = 'Live-Sync aktiv 🟢';
+      renderSlots(data);
+    }
+
+    // UI getrennt nach Morgens & Abends rendern
+    function renderSlots(slots) {
+      morningContainer.innerHTML = '';
+      eveningContainer.innerHTML = '';
+
+      slots.forEach(slot => {
+        const startHour = getStartHour(slot.time_slot);
+        // Alles vor 06:00 Uhr ausblenden
+        if (startHour !== null && startHour < 6) return;
+
+        const isBooked = Boolean(slot.booked_by);
+        const card = document.createElement('div');
+        card.className = `p-4 rounded-xl border flex items-center justify-between transition ${
+          isBooked
+            ? 'bg-slate-800/60 border-rose-500/40'
+            : 'bg-slate-800 border-emerald-500/40 hover:border-emerald-400'
+        }`;
+
+        card.innerHTML = `
+          <div>
+            <div class="font-semibold text-lg">${slot.time_slot}</div>
+            <div class="text-sm ${isBooked ? 'text-rose-400 font-medium' : 'text-emerald-400'}">
+              ${isBooked ? '🚿 Reserviert: ' + escapeHtml(slot.booked_by) : '✅ Frei'}
+            </div>
+          </div>
+          <div>
+            ${
+              isBooked
+                ? `<button onclick="cancelSlot(${slot.id}, '${escapeHtml(slot.booked_by)}')"
+                     class="text-xs bg-slate-700 hover:bg-rose-600 px-3 py-2 rounded-lg transition">
+                     Freigeben
+                   </button>`
+                : `<button onclick="bookSlot(${slot.id}, '${slot.time_slot}')"
+                     class="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm font-semibold transition">
+                     Buchen
+                   </button>`
+            }
+          </div>
+        `;
+
+        // Bis 14:00 Uhr -> Morgens, ab 14:00 Uhr -> Abends
+        if (startHour !== null && startHour >= 14) {
+          eveningContainer.appendChild(card);
+        } else {
+          morningContainer.appendChild(card);
+        }
+      });
+    }
+
+    // Slot buchen
+    async function bookSlot(id, time) {
+      const savedName = localStorage.getItem('shower_username') || '';
+      const name = prompt(`Wer duscht um ${time}?`, savedName);
+      if (!name || !name.trim()) return;
+
+      localStorage.setItem('shower_username', name.trim());
+      await db.from('slots').update({ booked_by: name.trim() }).eq('id', id);
+      loadSlots();
+    }
+
+    // Slot freigeben
+    async function cancelSlot(id, bookedBy) {
+      if (confirm(`Reservierung von "${bookedBy}" wirklich löschen?`)) {
+        await db.from('slots').update({ booked_by: null }).eq('id', id);
+        loadSlots();
+      }
+    }
+
+    // Neuen Slot anlegen (mit Prüfung auf >= 06:00 Uhr)
+    async function addSlot() {
+      const input = document.getElementById('new-time');
+      let val = input.value.trim();
+      if (!val) return;
+
+      // Einstellige Stunden wie "6:30" automatisch zu "06:30" formatieren (für saubere Sortierung)
+      val = val.replace(/^(\d):/, '0$1:');
+
+      const startHour = getStartHour(val);
+      if (startHour === null) {
+        alert('Bitte gib eine gültige Uhrzeit ein (z.B. 08:30 - 08:45).');
+        return;
+      }
+      if (startHour < 6) {
+        alert('Vor 06:00 Uhr bleibt die Dusche zu! 😴');
+        return;
+      }
+
+      await db.from('slots').insert([{ time_slot: val, booked_by: null }]);
+      input.value = '';
+      loadSlots();
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    // Echtzeit-Updates abonnieren
+    db.channel('slots-channel')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'slots' }, () => loadSlots())
+      .subscribe();
+
+    loadSlots();
+  </script>
+</body>
+</html>
